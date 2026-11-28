@@ -90,6 +90,16 @@ _OZON_PREMIUM = "(Ozon Premium)"
 _WITHOUT_VAT_SUFFIX = ". Без НДС"
 
 
+def _first_line(raw: str) -> str:
+    """Return the first line of *raw*, trimmed.
+
+    Newer Ozon statements place two newline-separated timestamps in the date
+    cell (operation date and processing date); only the first line is the
+    operation date the mapper must use.
+    """
+    return raw.split("\n", 1)[0].strip()
+
+
 def is_record_row(row: RawRow) -> bool:
     """Return True when *row* is a real Ozon operation row.
 
@@ -98,9 +108,9 @@ def is_record_row(row: RawRow) -> bool:
             an operation timestamp.
 
     Returns:
-        ``True`` when the first cell matches ``DD.MM.YYYY HH:MM:SS``.
+        ``True`` when the first cell starts with ``DD.MM.YYYY HH:MM:SS``.
     """
-    first_cell = row.cells[0] if row.cells else ""
+    first_cell = _first_line(row.cells[0]) if row.cells else ""
     return bool(_RECORD_DATE_PATTERN.match(first_cell))
 
 
@@ -178,7 +188,7 @@ class OzonPdfMapper:
         account = self._resolve_account(document)
         transactions: list[Transaction] = []
         for record in document.records:
-            raw_date = record.cell(self.DATE_COLUMN)
+            raw_date = _first_line(record.cell(self.DATE_COLUMN))
             try:
                 operation_date = self._date_parser.parse(raw_date)
             except (TypeError, ValueError) as exc:

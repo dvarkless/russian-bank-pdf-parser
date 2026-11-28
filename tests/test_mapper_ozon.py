@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from bank_parser.banks.ozon_pdf import OzonPdfMapper
+from bank_parser.banks.ozon_pdf import OzonPdfMapper, is_record_row
 from bank_parser.domain.models import OperationType
 from bank_parser.domain.parsing import RussianAmountParser, RussianDateParser
+from bank_parser.domain.raw import RawRow
 from bank_parser.errors import ValidationError
 from helpers import make_normalized_table
 
@@ -237,3 +238,29 @@ def test_ozon_2026_real_fixture_converts_all_operations(tmp_path):
     )
     assert credits == Decimal("1793473.90")
     assert debits == Decimal("1793438.90")
+
+
+def test_is_record_row_accepts_multiline_operation_date():
+    """A 2026 Ozon date cell may carry operation + processing timestamps."""
+    row = RawRow(
+        cells=("23.11.2026 09:02:06\n23.11.2026 09:02:06",),
+        page=1,
+        physical_row=1,
+    )
+    assert is_record_row(row) is True
+
+    header = RawRow(cells=("Дата операции\n(МСК)\nДата обработки\nоперации",))
+    assert is_record_row(header) is False
+
+
+def test_ozon_mapper_uses_first_timestamp_of_multiline_date():
+    """The mapper keeps the operation date and drops the processing date."""
+    rows = [
+        _row(
+            "Перевод собственных средств. Без НДС.",
+            "+1000,00",
+            date="01.01.2026 10:00:00\n01.01.2026 11:00:00",
+        )
+    ]
+    tx = _mapper().map(_doc(rows))[0]
+    assert tx.date.isoformat() == "2026-01-01"
