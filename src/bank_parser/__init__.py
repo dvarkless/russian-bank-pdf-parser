@@ -15,7 +15,7 @@ from .models import Money, OperationType, Transaction
 from .readers import read_table
 from .writers import HEADER, write_transactions
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 """Package version (kept in sync with ``pyproject.toml``)."""
 
 _logger = logging.getLogger(__name__)
