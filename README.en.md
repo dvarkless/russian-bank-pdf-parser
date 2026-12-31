@@ -1,4 +1,4 @@
-# bank-parser 1.3.1
+# bank-parser 1.4.0
 
 **English** | [Русская версия](README.md)
 
@@ -99,13 +99,13 @@ Every output file is written in exactly this format:
 | Encoding        | UTF-8 **with BOM** (`utf-8-sig`)                                   |
 | Line endings    | `\n` (LF), no trailing whitespace, single final newline            |
 | Delimiter       | `,`                                                                |
-| Columns         | 9 fields, header row first                                         |
+| Columns         | 10 fields, header row first                                         |
 
-Header row (note the trailing comma: the 9th field is an always-empty
+Header row (note the trailing comma: the 10th field is an always-empty
 placeholder that matches the established template):
 
 ```text
-account,date,merchant,amount,currency,category,type,comment,
+account,date,merchant,amount,currency,category,type,comment,status,
 ```
 
 | Column     | Source / rule |
@@ -118,11 +118,12 @@ account,date,merchant,amount,currency,category,type,comment,
 | `category` | T-Bank/Sber `Категория по-умолчанию`, falling back to `Ваша категория`; Alfa `category` |
 | `type`     | `Списание` / `Пополнение` — derived from the signed amount for T-Bank/Sber and from the explicit `type` column for Alfa; zero amounts are `Списание` |
 | `comment`  | T-Bank/Sber `Сообщение`; Alfa `comment` (may be empty) |
-| (9th)      | Always empty (trailing comma) |
+| `status`   | T-Bank/Sber `Статус` (`Ок` only; other statuses dropped); other banks empty |
+| (10th)     | Always empty (trailing comma) |
 
 One data row is written per input transaction, in input order. Rows are not
-sorted, filtered, deduplicated, or dropped — not even by `Статус` /
-`Учёт в аналитике` (T-Bank/Sber) or `status` (Alfa).
+sorted or deduplicated, and are dropped only when a T-Bank/Sber CSV row's
+`Статус` is not `Ок`.
 
 **Determining `account`.** The value follows a per-bank priority of account/card
 name → account/card number → bank name: T-Bank/Sber CSV use `Имя счёта` →
@@ -431,8 +432,8 @@ Exit codes for `verify.py`: `0` pass, `1` mismatch, `2` harness error.
   intentionally differs from that reference at those points; QA explains every
   difference from the PDF's own table rows instead of matching the handwritten
   file byte-for-byte.
-- The `Статус` / `Учёт в аналитике` columns are read but not used for filtering
-  in this milestone: every input transaction is included.
+- T-Bank/Sber CSV rows are filtered to `Статус == "Ок"`; other statuses are
+  dropped. The `Учёт в аналитике` column is read but does not filter rows.
 - The local fixtures exercise only a subset of the tolerance rules above.
   Dot decimals, Unicode minus, thousands separators, alternative date formats,
   `cp1251`/tab/comma inputs, embedded delimiters/newlines, zero amounts and the
