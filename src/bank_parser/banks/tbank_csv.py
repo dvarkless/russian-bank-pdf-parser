@@ -52,6 +52,8 @@ class TbankCsvMapper:
     COMMENT_HEADER = "Сообщение"
     ACCOUNT_NAME_HEADER = "Имя счёта"
     CARD_NUMBER_HEADER = "Номер карты"
+    STATUS_HEADER = "Статус"
+    STATUS_OK = "Ок"
 
     REQUIRED_HEADERS: ClassVar[tuple[str, ...]] = (
         DATE_HEADER,
@@ -80,9 +82,11 @@ class TbankCsvMapper:
     def map(self, document: NormalizedDocument) -> list[Transaction]:
         """Map a normalised T-Bank table to transactions.
 
-        Every record yields exactly one transaction, in input order.  The
-        normaliser already drops all-empty rows; a defensive check repeats
-        that rule so a hand-built table cannot produce empty transactions.
+        Every record yields exactly one transaction, in input order, except
+        that records whose ``Статус`` column is present and not ``Ок`` are
+        dropped entirely.  The normaliser already drops all-empty rows; a
+        defensive check repeats that rule so a hand-built table cannot produce
+        empty transactions.
 
         Args:
             document: Normalised table produced by a ``TableNormalizer``.
@@ -126,11 +130,15 @@ class TbankCsvMapper:
         index_description = layout.index_of(self.DESCRIPTION_HEADER)
         index_account_name = layout.index_of(self.ACCOUNT_NAME_HEADER)
         index_card_number = layout.index_of(self.CARD_NUMBER_HEADER)
+        index_status = layout.index_of(self.STATUS_HEADER)
 
         transactions: list[Transaction] = []
         for record in document.records:
             if not any(cell.strip() for cell in record.cells):
                 continue  # Defensive: the normaliser already drops these.
+            status = _cell(record, index_status).strip()
+            if index_status is not None and status != self.STATUS_OK:
+                continue  # Drop non-successful operations entirely.
             transactions.append(
                 self._map_record(
                     record,
@@ -144,6 +152,7 @@ class TbankCsvMapper:
                     index_message=index_message,
                     index_account_name=index_account_name,
                     index_card_number=index_card_number,
+                    status=status,
                 )
             )
         return transactions
@@ -174,6 +183,7 @@ class TbankCsvMapper:
         index_message: int | None,
         index_account_name: int | None,
         index_card_number: int | None,
+        status: str,
     ) -> Transaction:
         """Map one normalised record to a transaction.
 
@@ -192,6 +202,7 @@ class TbankCsvMapper:
             index_message: Column index of ``Сообщение`` or ``None``.
             index_account_name: Column index of ``Имя счёта`` or ``None``.
             index_card_number: Column index of ``Номер карты`` or ``None``.
+            status: Stripped operation status; empty when the column is absent.
 
         Returns:
             The canonical transaction.
@@ -248,6 +259,7 @@ class TbankCsvMapper:
             comment=_cell(record, index_message).strip(),
             location=record.location,
             account=account,
+            status=status,
         )
 
 

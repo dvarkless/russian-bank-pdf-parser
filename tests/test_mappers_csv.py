@@ -42,7 +42,7 @@ def _row(header, values):
 
 
 def _tbank_row(values):
-    return _row(TBANK_HEADER, values)
+    return _row(TBANK_HEADER, {"Статус": "Ок", **values})
 
 
 def _alfa_row(values):
@@ -122,6 +122,7 @@ def test_tbank_mapper_resolves_columns_by_header_name_not_position():
         "Описание": "Reordered",
         "Валюта операции": "RUB",
         "Категория по-умолчанию": "Food",
+        "Статус": "Ок",
     })
     tx = _tbank_mapper().map(
         _normalize([row], reordered, TbankCsvMapper.REQUIRED_HEADERS)
@@ -298,3 +299,44 @@ def test_alfa_mapper_account_is_file_level_and_uniform():
         _normalize(rows, ALFA_HEADER, AlfaCsvMapper.REQUIRED_HEADERS)
     )
     assert [tx.account for tx in txs] == ["Альфа-карта МИР", "Альфа-карта МИР"]
+
+
+def test_tbank_mapper_filters_non_ok_status_rows():
+    rows = [
+        _tbank_row({
+            "Дата операции": "01.05.2026", "Сумма операции": "-1,00",
+            "Описание": "Ok",
+        }),
+        _tbank_row({
+            "Дата операции": "02.05.2026", "Сумма операции": "-2,00",
+            "Описание": "Error", "Статус": "Ошибка",
+        }),
+        _tbank_row({
+            "Дата операции": "03.05.2026", "Сумма операции": "-3,00",
+            "Описание": "Unknown", "Статус": "В обработке",
+        }),
+    ]
+    txs = _tbank_mapper().map(
+        _normalize(rows, TBANK_HEADER, TbankCsvMapper.REQUIRED_HEADERS)
+    )
+    assert [tx.merchant for tx in txs] == ["Ok"]
+    assert [tx.status for tx in txs] == ["Ок"]
+
+
+def test_tbank_mapper_without_status_column_no_filtering():
+    header = [name for name in TBANK_HEADER if name != "Статус"]
+    rows = [
+        _row(header, {
+            "Дата операции": "01.05.2026", "Сумма операции": "-1,00",
+            "Описание": "A",
+        }),
+        _row(header, {
+            "Дата операции": "02.05.2026", "Сумма операции": "-2,00",
+            "Описание": "B",
+        }),
+    ]
+    txs = _tbank_mapper().map(
+        _normalize(rows, header, TbankCsvMapper.REQUIRED_HEADERS)
+    )
+    assert [tx.merchant for tx in txs] == ["A", "B"]
+    assert [tx.status for tx in txs] == ["", ""]

@@ -162,6 +162,7 @@ class Transaction:
         comment: Free-form source comment; may be empty.
         location: Diagnostics-only origin; never written to the output.
         account: Human-readable account/card name or number; may be empty.
+        status: Source operation status; may be empty.
     """
 
     date: date
@@ -173,6 +174,7 @@ class Transaction:
     comment: str
     location: SourceLocation | None = None
     account: str = ""
+    status: str = ""
 
     @classmethod
     def from_money(
@@ -185,6 +187,7 @@ class Transaction:
         comment: str = "",
         location: SourceLocation | None = None,
         account: str = "",
+        status: str = "",
     ) -> Transaction:
         """Build a transaction from a signed :class:`Money` value.
 
@@ -197,6 +200,7 @@ class Transaction:
             comment: Free-form source comment.
             location: Diagnostics-only origin.
             account: Human-readable account/card name or number.
+            status: Source operation status.
 
         Returns:
             A transaction with an absolute ``amount`` and an ``OperationType``.
@@ -211,4 +215,5 @@ class Transaction:
             comment=comment,
             location=location,
             account=account,
+            status=status,
         )

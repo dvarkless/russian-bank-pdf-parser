@@ -28,7 +28,7 @@ Semantic rules
 Extra checks
 ------------
 * Canonical format checks on the *generated* file: UTF-8 BOM, LF-only, exact
-  header (account first), 9 fields per row, empty 9th placeholder, 2-decimal
+  header (account first), 10 fields per row, empty 10th placeholder, 2-decimal
   amounts, DD/MM/YYYY dates, valid operation types, no trailing whitespace, no
   blank rows, final newline.
 * An independent oracle derived from the input export (implemented here from
@@ -63,8 +63,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 BOM = codecs.BOM_UTF8
-HEADER = ["account", "date", "merchant", "amount", "currency", "category", "type", "comment", ""]
-FIELDS = ("account", "date", "merchant", "amount", "currency", "category", "type", "comment")
+HEADER = ["account", "date", "merchant", "amount", "currency", "category", "type", "comment", "status", ""]
+FIELDS = ("account", "date", "merchant", "amount", "currency", "category", "type", "comment", "status")
 TYPE_DEBIT = "Списание"
 TYPE_CREDIT = "Пополнение"
 TYPES = (TYPE_DEBIT, TYPE_CREDIT)
@@ -103,12 +103,12 @@ class HarnessError(Exception):
 
 @dataclass
 class Record:
-    """One data row, already split into the 8 semantic fields."""
+    """One data row, already split into the 9 semantic fields."""
 
     values: dict[str, str]
     placeholder: str = ""
     extra_fields: list[str] = field(default_factory=list)
-    raw_field_count: int = 9
+    raw_field_count: int = 10
 
     def pretty(self) -> str:
         parts = [f"{name}={self.values.get(name, '')!r}" for name in FIELDS]
@@ -136,7 +136,7 @@ class Diff:
             )
         if self.kind == "placeholder":
             return (
-                f"row {self.row}: 9th placeholder field: "
+                f"row {self.row}: 10th placeholder field: "
                 f"generated={self.generated!r} reference={self.reference!r}"
             )
         if self.kind == "missing_row":
@@ -321,13 +321,13 @@ def byte_stats(data: bytes) -> dict[str, object]:
 def records_from_rows(rows: list[list[str]]) -> list[Record]:
     records: list[Record] = []
     for raw_row in rows:
-        padded = (raw_row + [""] * 8)[:8]
+        padded = (raw_row + [""] * 9)[:9]
         values = {name: strip_outer(padded[index]) for index, name in enumerate(FIELDS)}
         placeholder = (
-            strip_outer(raw_row[8]) if len(raw_row) > 8 else ""
+            strip_outer(raw_row[9]) if len(raw_row) > 9 else ""
         )
         extra_fields = (
-            [strip_outer(cell) for cell in raw_row[9:]] if len(raw_row) > 9 else []
+            [strip_outer(cell) for cell in raw_row[10:]] if len(raw_row) > 10 else []
         )
         records.append(
             Record(
@@ -423,6 +423,7 @@ def derive_expected(input_path: Path) -> tuple[list[Record], dict[str, object]]:
         account = strip_outer(get(row, "Имя счёта")) or strip_outer(
             get(row, "Номер карты")
         ) or "tbank"
+        status = strip_outer(get(row, "Статус"))
         values = {
             "account": account,
             "date": parsed_date.strftime(OUTPUT_DATE_FORMAT),
@@ -432,6 +433,7 @@ def derive_expected(input_path: Path) -> tuple[list[Record], dict[str, object]]:
             "category": category,
             "type": TYPE_DEBIT if signed_amount <= 0 else TYPE_CREDIT,
             "comment": get(row, "Сообщение"),
+            "status": status,
         }
         expected.append(Record(values=values))
     meta = {
@@ -556,22 +558,22 @@ def canonical_checks(
     check("single final newline", data.endswith(b"\n") and not data.endswith(b"\n\n"))
     check("no NUL bytes", b"\x00" not in data)
     check("delimiter is ','", delimiter == ",")
-    check("exact 9-field header", header == HEADER, f"header={header!r}")
+    check("exact 10-field header", header == HEADER, f"header={header!r}")
     check("no blank rows", blank_rows == 0, f"{blank_rows} blank row(s)")
     check("no trailing whitespace", byte_stats(data)["trailing_ws_lines"] == 0)
 
-    bad_lengths = [i for i, row in enumerate(data_rows, 1) if len(row) != 9]
+    bad_lengths = [i for i, row in enumerate(data_rows, 1) if len(row) != 10]
     check(
-        "9 fields in every data row",
+        "10 fields in every data row",
         not bad_lengths,
         f"rows with bad field counts: {bad_lengths[:20]}",
     )
 
     bad_placeholder = [
-        i for i, row in enumerate(data_rows, 1) if len(row) > 8 and row[8] != ""
+        i for i, row in enumerate(data_rows, 1) if len(row) > 9 and row[9] != ""
     ]
     check(
-        "9th placeholder field always empty",
+        "10th placeholder field always empty",
         not bad_placeholder,
         f"rows with non-empty placeholder: {bad_placeholder[:20]}",
     )
@@ -616,6 +618,16 @@ def canonical_checks(
         f"bad types: {bad_types[:20]}",
     )
 
+    bad_statuses = [
+        (i, row[8]) for i, row in enumerate(data_rows, 1)
+        if len(row) < 9 or row[8] not in ("Ок", "")
+    ]
+    check(
+        "status is 'Ок' or empty",
+        not bad_statuses,
+        f"bad statuses: {bad_statuses[:20]}",
+    )
+
     if expect_rows is not None:
         check(
             f"exactly {expect_rows} data rows",
@@ -638,7 +650,7 @@ def reference_audit(
     data_rows = rows[1:] if rows else []
     if blank_rows:
         notes.append(f"{blank_rows} blank row(s) present (ignored by comparison)")
-    bad_lengths = [(i, len(row)) for i, row in enumerate(data_rows, 1) if len(row) != 9]
+    bad_lengths = [(i, len(row)) for i, row in enumerate(data_rows, 1) if len(row) != 10]
     if bad_lengths:
         shown = ", ".join(f"row {i}: {n} fields" for i, n in bad_lengths[:20])
         extra = "" if len(bad_lengths) <= 20 else f" (+{len(bad_lengths) - 20} more)"
@@ -650,7 +662,7 @@ def reference_audit(
     seen: dict[tuple[str, ...], int] = {}
     duplicates: list[int] = []
     for index, row in enumerate(data_rows, 1):
-        key = tuple(strip_outer(cell) for cell in row[:8])
+        key = tuple(strip_outer(cell) for cell in row[:9])
         if key in seen:
             duplicates.append(index)
         else:
@@ -948,7 +960,7 @@ def run(args: argparse.Namespace) -> int:
         raise HarnessError(f"reference file has no rows: {reference_path}")
 
     ref_header = [strip_outer(cell) for cell in ref_rows[0]]
-    if ref_header[:8] != HEADER[:8]:
+    if ref_header[:9] != HEADER[:9]:
         raise HarnessError(
             "reference header does not match the canonical field names; "
             f"got {ref_header!r}"

@@ -1,4 +1,4 @@
-"""Canonical CSV writer: UTF-8 with BOM, LF, nine fields per row."""
+"""Canonical CSV writer: UTF-8 with BOM, LF, ten fields per row."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ class CanonicalCsvWriter:
         "category",
         "type",
         "comment",
+        "status",
         "",
     )
     DATE_FORMAT: str = "%d/%m/%Y"
@@ -81,6 +82,7 @@ class CanonicalCsvWriter:
                             transaction.category,
                             self._operation_type_value(transaction),
                             transaction.comment,
+                            transaction.status,
                             "",
                         ]
                     )
