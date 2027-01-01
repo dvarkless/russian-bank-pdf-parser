@@ -1,4 +1,4 @@
-# bank-parser 1.4.0
+# bank-parser 1.4.1
 
 [English version](README.en.md) | **Русская версия**
 
