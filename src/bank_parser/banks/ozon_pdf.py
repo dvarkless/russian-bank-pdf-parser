@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -119,6 +120,121 @@ def is_record_row(row: RawRow) -> bool:
 def _normalize_purpose(raw: str) -> str:
     """Collapse CRLF/LF/whitespace runs in *raw* to single spaces."""
     return re.sub(r"\s+", " ", raw).strip()
+
+
+@dataclass(frozen=True, slots=True)
+class _PurposeRule:
+    """One declarative purpose-classification rule.
+
+    Attributes:
+        marker: Substring that must be present in the purpose.
+        resolve: Callable mapping the purpose to ``(category, merchant)``.
+        requires: Additional substrings that must also be present.
+    """
+
+    marker: str
+    resolve: Callable[[str], tuple[str, str]]
+    requires: tuple[str, ...] = ()
+
+
+def _simple(category: str) -> Callable[[str], tuple[str, str]]:
+    """Return a resolver yielding *category* with no merchant."""
+    return lambda _purpose: (category, "")
+
+
+def _sbp_recipient(purpose: str) -> tuple[str, str]:
+    """Return ``(category, recipient)`` for an outgoing SBP transfer."""
+    after_marker = purpose.split(_PURPOSE_RECIPIENT, 1)[1]
+    return _CATEGORY_SBP, after_marker.split(_WITHOUT_VAT_SUFFIX, 1)[0].strip()
+
+
+def _sbp_sender(purpose: str) -> tuple[str, str]:
+    """Return ``(category, sender)`` for an incoming SBP transfer."""
+    after_marker = purpose.split(_PURPOSE_SENDER, 1)[1]
+    return _CATEGORY_SBP, after_marker.split(_WITHOUT_VAT_SUFFIX, 1)[0].strip()
+
+
+def _bill_resolver(purpose: str) -> tuple[str, str]:
+    """Return ``(category, payee)`` for a bill payment.
+
+    The payee is the text after ``Платеж в пользу`` up to a comma; ``МТС`` and
+    ``ТСЖ`` payees get their own category, everything else the generic one.
+    """
+    after_marker = purpose.split(_PURPOSE_BILL_PAYMENT, 1)[1]
+    payee = after_marker.split(",", 1)[0].strip()
+    if "МТС" in payee:
+        return _CATEGORY_MTS, payee
+    if "ТСЖ" in payee:
+        return _CATEGORY_TSZH, payee
+    return _CATEGORY_BILL_PAYMENT, payee
+
+
+def _cash_withdrawal(purpose: str) -> tuple[str, str]:
+    """Return ``(category, merchant)`` for a cash withdrawal."""
+    if "ОЗОН Банка" in purpose:
+        return _CATEGORY_CASH_WITHDRAWAL, "ОЗОН Банк"
+    return _CATEGORY_CASH_WITHDRAWAL, ""
+
+
+def _incoming_transfer(purpose: str) -> tuple[str, str]:
+    """Return ``(category, merchant)`` for an incoming card transfer."""
+    if "T-Bank" in purpose:
+        return _CATEGORY_INCOMING_TRANSFER, "T-Bank"
+    return _CATEGORY_INCOMING_TRANSFER, ""
+
+
+def _ozon_platform(purpose: str) -> tuple[str, str]:
+    """Return ``(category, merchant)`` for an Ozon platform payment."""
+    merchant = _OZON_PREMIUM if _OZON_PREMIUM in purpose else ""
+    return _CATEGORY_OZON_PLATFORM, merchant
+
+
+def _card_payment(purpose: str) -> tuple[str, str]:
+    """Return ``(category, merchant)`` for a card payment."""
+    after_card = purpose.split(" по карте ", 1)[1]
+    after_in = after_card.split(" в ", 1)[1]
+    return _CATEGORY_GOODS, after_in.split(" дата ", 1)[0].strip()
+
+
+def _card_refund(purpose: str) -> tuple[str, str]:
+    """Return ``(category, merchant)`` for a card refund."""
+    after_card = purpose.split(" по карте ", 1)[1]
+    after_in = after_card.split(" в ", 1)[1]
+    return _CATEGORY_CARD_REFUND, after_in.split(" дата ", 1)[0].strip()
+
+
+#: Ordered purpose rules; the first rule whose marker and requirements all
+#: match wins. The order is part of the output contract and must not change.
+_PURPOSE_RULES: tuple[_PurposeRule, ...] = (
+    _PurposeRule(_PURPOSE_SBP, _sbp_recipient, (_PURPOSE_RECIPIENT,)),
+    _PurposeRule(_PURPOSE_SBP, _sbp_sender, (_PURPOSE_SENDER,)),
+    _PurposeRule(_PURPOSE_CASHBACK, _simple(_CATEGORY_CASHBACK)),
+    _PurposeRule(_PURPOSE_INTEREST, _simple(_CATEGORY_INTEREST)),
+    _PurposeRule(_PURPOSE_OWN_FUNDS, _simple(_CATEGORY_OWN_FUNDS)),
+    _PurposeRule(
+        _PURPOSE_DEPOSIT_PLACEMENT, _simple(_CATEGORY_DEPOSIT_PLACEMENT)
+    ),
+    _PurposeRule(_PURPOSE_DEPOSIT_RETURN, _simple(_CATEGORY_DEPOSIT_RETURN)),
+    _PurposeRule(
+        _PURPOSE_REFUND,
+        _simple(_CATEGORY_PLATFORM_REFUND),
+        (_PURPOSE_OZON_PLATFORM,),
+    ),
+    _PurposeRule(_PURPOSE_REFUND, _card_refund, (" по карте ",)),
+    _PurposeRule(_PURPOSE_BANK_CLIENT, _simple(_CATEGORY_BANK_CLIENT)),
+    _PurposeRule(_PURPOSE_BILL_PAYMENT, _bill_resolver),
+    _PurposeRule(_PURPOSE_CASH_WITHDRAWAL, _cash_withdrawal),
+    _PurposeRule(_PURPOSE_INCOMING_TRANSFER, _incoming_transfer),
+    _PurposeRule(_PURPOSE_ERRONEOUS_RETURN, _simple(_CATEGORY_ERRONEOUS_RETURN)),
+    _PurposeRule(_PURPOSE_IP_DEBT, _simple(_CATEGORY_IP_DEBT)),
+    _PurposeRule(_PURPOSE_OZON_PLATFORM, _ozon_platform),
+    _PurposeRule(
+        _PURPOSE_GOODS,
+        _card_payment,
+        (" по карте ", " в ", " дата "),
+    ),
+    _PurposeRule(_PURPOSE_TIPS, _simple(_CATEGORY_TIPS)),
+)
 
 
 class OzonPdfMapper:
@@ -279,13 +395,14 @@ class OzonPdfMapper:
     def _classify_purpose(self, purpose: str) -> tuple[str, str]:
         """Return ``(category, merchant)`` for a normalised purpose.
 
-        The rules are ordered: refunds are recognised before the matching
-        payment rules, incoming SBP transfers use ``Отправитель:`` while
-        outgoing ones use ``Получатель:``, and the odd 2026 statement purposes
-        (cashback, deposits, bill payments, cash withdrawal, Card2Card,
-        erroneous/debt transfers) each get a descriptive category.  A purpose
-        that still matches nothing falls back to ``Прочие операции`` so that a
-        new statement does not block the whole conversion.
+        Iterates the declarative ``_PURPOSE_RULES`` table and returns the first
+        rule whose marker and every requirement are present in *purpose*.  The
+        table order encodes the resolution priority: refunds are recognised
+        before the matching payment rules, incoming SBP transfers use
+        ``Отправитель:`` while outgoing ones use ``Получатель:``, and the odd
+        2026 statement purposes each get a descriptive category.  A purpose
+        that matches nothing falls back to ``Прочие операции`` so that a new
+        statement does not block the whole conversion.
 
         Args:
             purpose: Purpose text with whitespace runs collapsed.
@@ -293,126 +410,12 @@ class OzonPdfMapper:
         Returns:
             The category and merchant for the first matching rule.
         """
-        if _PURPOSE_SBP in purpose:
-            if _PURPOSE_RECIPIENT in purpose:
-                return _CATEGORY_SBP, self._sbp_party(
-                    purpose, _PURPOSE_RECIPIENT
-                )
-            if _PURPOSE_SENDER in purpose:
-                return _CATEGORY_SBP, self._sbp_party(
-                    purpose, _PURPOSE_SENDER
-                )
-
-        if _PURPOSE_CASHBACK in purpose:
-            return _CATEGORY_CASHBACK, ""
-
-        if _PURPOSE_INTEREST in purpose:
-            return _CATEGORY_INTEREST, ""
-
-        if _PURPOSE_OWN_FUNDS in purpose:
-            return _CATEGORY_OWN_FUNDS, ""
-
-        if _PURPOSE_DEPOSIT_PLACEMENT in purpose:
-            return _CATEGORY_DEPOSIT_PLACEMENT, ""
-
-        if _PURPOSE_DEPOSIT_RETURN in purpose:
-            return _CATEGORY_DEPOSIT_RETURN, ""
-
-        if _PURPOSE_REFUND in purpose and _PURPOSE_OZON_PLATFORM in purpose:
-            return _CATEGORY_PLATFORM_REFUND, ""
-
-        if _PURPOSE_REFUND in purpose and " по карте " in purpose:
-            return _CATEGORY_CARD_REFUND, self._card_merchant(purpose)
-
-        if _PURPOSE_BANK_CLIENT in purpose:
-            return _CATEGORY_BANK_CLIENT, ""
-
-        if _PURPOSE_BILL_PAYMENT in purpose:
-            payee = self._bill_payee(purpose)
-            if "МТС" in payee:
-                return _CATEGORY_MTS, payee
-            if "ТСЖ" in payee:
-                return _CATEGORY_TSZH, payee
-            return _CATEGORY_BILL_PAYMENT, payee
-
-        if _PURPOSE_CASH_WITHDRAWAL in purpose:
-            return _CATEGORY_CASH_WITHDRAWAL, self._cash_withdrawal_merchant(
-                purpose
-            )
-
-        if _PURPOSE_INCOMING_TRANSFER in purpose:
-            return _CATEGORY_INCOMING_TRANSFER, self._incoming_transfer_source(
-                purpose
-            )
-
-        if _PURPOSE_ERRONEOUS_RETURN in purpose:
-            return _CATEGORY_ERRONEOUS_RETURN, ""
-
-        if _PURPOSE_IP_DEBT in purpose:
-            return _CATEGORY_IP_DEBT, ""
-
-        if _PURPOSE_OZON_PLATFORM in purpose:
-            merchant = (
-                _OZON_PREMIUM if _OZON_PREMIUM in purpose else ""
-            )
-            return _CATEGORY_OZON_PLATFORM, merchant
-
-        if self._is_card_payment(purpose):
-            return _CATEGORY_GOODS, self._card_merchant(purpose)
-
-        if _PURPOSE_TIPS in purpose:
-            return _CATEGORY_TIPS, ""
-
+        for rule in _PURPOSE_RULES:
+            if rule.marker in purpose and all(
+                fragment in purpose for fragment in rule.requires
+            ):
+                return rule.resolve(purpose)
         return _CATEGORY_OTHER, ""
-
-    @staticmethod
-    def _sbp_party(purpose: str, marker: str) -> str:
-        """Return the sender/recipient text after an SBP marker.
-
-        The party ends at ``. Без НДС`` or at the end of the purpose.
-        """
-        after_marker = purpose.split(marker, 1)[1]
-        return after_marker.split(_WITHOUT_VAT_SUFFIX, 1)[0].strip()
-
-    @staticmethod
-    def _bill_payee(purpose: str) -> str:
-        """Return the payee after ``Платеж в пользу`` up to a comma."""
-        after_marker = purpose.split(_PURPOSE_BILL_PAYMENT, 1)[1]
-        return after_marker.split(",", 1)[0].strip()
-
-    @staticmethod
-    def _cash_withdrawal_merchant(purpose: str) -> str:
-        """Return the ATM bank for a cash-withdrawal purpose."""
-        if "ОЗОН Банка" in purpose:
-            return "ОЗОН Банк"
-        return ""
-
-    @staticmethod
-    def _incoming_transfer_source(purpose: str) -> str:
-        """Return the card-transfer source bank (e.g. ``T-Bank``)."""
-        if "T-Bank" in purpose:
-            return "T-Bank"
-        return ""
-
-    @staticmethod
-    def _is_card_payment(purpose: str) -> bool:
-        """Return True when *purpose* is a card-payment description."""
-        return all(
-            fragment in purpose
-            for fragment in (
-                _PURPOSE_GOODS,
-                " по карте ",
-                " в ",
-                " дата ",
-            )
-        )
-
-    @staticmethod
-    def _card_merchant(purpose: str) -> str:
-        """Return the merchant between `` в `` and `` дата ``."""
-        after_card = purpose.split(" по карте ", 1)[1]
-        after_in = after_card.split(" в ", 1)[1]
-        return after_in.split(" дата ", 1)[0].strip()
 
 
 class OzonPdfAdapter(BankAdapter):
