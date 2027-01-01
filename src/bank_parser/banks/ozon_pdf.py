@@ -54,6 +54,7 @@ _PURPOSE_OZON_PLATFORM = "Платформе Ozon"
 _PURPOSE_GOODS = "Оплата товаров"
 _PURPOSE_TIPS = "Чаевые по заказу"
 _PURPOSE_CASHBACK = "Выплата кешбека"
+_PURPOSE_INTEREST = "Выплата процентов"
 _PURPOSE_DEPOSIT_PLACEMENT = "Размещение вклада"
 _PURPOSE_DEPOSIT_RETURN = "Возврат вклада"
 _PURPOSE_REFUND = "Возврат оплаты"
@@ -70,6 +71,7 @@ _CATEGORY_OZON_PLATFORM = "Оплата товаров/услуг на Плат�
 _CATEGORY_GOODS = "Оплата товаров"
 _CATEGORY_TIPS = "Чаевые по заказу"
 _CATEGORY_CASHBACK = "Кешбэк"
+_CATEGORY_INTEREST = "Проценты по счёту"
 _CATEGORY_DEPOSIT_PLACEMENT = "Размещение вклада"
 _CATEGORY_DEPOSIT_RETURN = "Возврат вклада"
 _CATEGORY_CARD_REFUND = "Возврат оплаты товаров"
@@ -303,6 +305,9 @@ class OzonPdfMapper:
 
         if _PURPOSE_CASHBACK in purpose:
             return _CATEGORY_CASHBACK, ""
+
+        if _PURPOSE_INTEREST in purpose:
+            return _CATEGORY_INTEREST, ""
 
         if _PURPOSE_OWN_FUNDS in purpose:
             return _CATEGORY_OWN_FUNDS, ""
